@@ -1,0 +1,26 @@
+// Fatigue alert (last 3 readings all <60 recovery):
+MATCH (a:Athlete)-[:HAS_READING]->(r:BiometricReading)
+WITH a, r ORDER BY r.recorded_at DESC
+WITH a, collect(r)[0..3] AS last3
+WHERE size([x IN last3 WHERE x.recovery_score < 60]) = 3
+RETURN a.athlete_id AS athlete, [x IN last3 | x.recovery_score] AS recents;
+
+// Overtraining risk (two consecutive high strain + low HRV avg):
+MATCH (a:Athlete)-[:HAS_READING]->(r:BiometricReading)
+WITH a, r ORDER BY r.recorded_at
+WITH a, collect(r) AS rs
+WITH a, any(i IN range(0, size(rs)-2) WHERE rs[i].strain_score >= 15 AND rs[i+1].strain_score >= 15) AS twoHigh, avg(r IN rs | r.hrv) AS avgHRV
+WHERE twoHigh AND avgHRV < 60
+RETURN a.athlete_id AS athlete, round(avgHRV,1) AS avgHRV;
+
+// Devices to update (firmware older than 4.5.0):
+MATCH (a:Athlete)-[:ASSIGNED_DEVICE]->(d:Device)
+WHERE d.firmware_version < '4.5.0'
+RETURN a.athlete_id AS athlete, d.device_id AS device, d.firmware_version;
+
+// Coach oversight & recovery delta:
+MATCH (:Staff {role:'Head Coach'})-[:OVERSAW]->(s:TrainingSession)<-[:HAS_READING]-(r:BiometricReading)<-[:HAS_READING]-(a:Athlete)
+WITH a, r ORDER BY a.athlete_id, r.recorded_at
+WITH a, collect(r.recovery_score) AS recs
+RETURN a.athlete_id AS athlete, recs[0] AS before, recs[-1] AS latest, recs[-1]-recs[0] AS delta
+ORDER BY delta DESC;

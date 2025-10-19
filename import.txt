@@ -1,0 +1,95 @@
+CREATE CONSTRAINT IF NOT EXISTS FOR (a:Athlete) REQUIRE a.athlete_id IS UNIQUE;
+CREATE CONSTRAINT IF NOT EXISTS FOR (s:Staff) REQUIRE s.staff_id IS UNIQUE;
+CREATE CONSTRAINT IF NOT EXISTS FOR (d:Device) REQUIRE d.device_id IS UNIQUE;
+CREATE CONSTRAINT IF NOT EXISTS FOR (t:TrainingSession) REQUIRE t.session_id IS UNIQUE;
+CREATE CONSTRAINT IF NOT EXISTS FOR (r:BiometricReading) REQUIRE r.reading_id IS UNIQUE;
+CREATE CONSTRAINT IF NOT EXISTS FOR (i:InjuryRecord) REQUIRE i.injury_id IS UNIQUE;
+CREATE CONSTRAINT IF NOT EXISTS FOR (n:NutritionLog) REQUIRE n.log_id IS UNIQUE;
+
+// Load Athletes
+LOAD CSV WITH HEADERS FROM 'file:///athletes.csv' AS row
+MERGE (a:Athlete {athlete_id: toInteger(row.athlete_id)})
+SET a.athlete_code=row.athlete_code, a.first_name=row.first_name, a.last_name=row.last_name, a.dob=date(row.dob), a.gender=row.gender, a.sport=row.sport, a.team=row.team, a.position=row.position, a.height_cm=toInteger(row.height_cm), a.weight_kg=toInteger(row.weight_kg), a.status=row.status;
+
+// Load Staff
+LOAD CSV WITH HEADERS FROM 'file:///staff.csv' AS row
+MERGE (s:Staff {staff_id: toInteger(row.staff_id)})
+SET s.staff_code=row.staff_code, s.first_name=row.first_name, s.last_name=row.last_name, s.role=row.role, s.email=row.email, s.specialization=row.specialization;
+
+// Set MedicalStaff sublabel
+LOAD CSV WITH HEADERS FROM 'file:///medical_staff.csv' AS row
+MATCH (s:Staff {staff_id: toInteger(row.medical_id)})
+SET s:MedicalStaff, s.license_number=row.license_number, s.medical_specialization=row.medical_specialization;
+
+// Set CoachingStaff sublabel
+LOAD CSV WITH HEADERS FROM 'file:///coaching_staff.csv' AS row
+MATCH (s:Staff {staff_id: toInteger(row.coach_id)})
+SET s:CoachingStaff, s.certification=row.certification, s.coaching_style=row.coaching_style;
+
+// Load Devices
+LOAD CSV WITH HEADERS FROM 'file:///devices.csv' AS row
+MERGE (d:Device {device_id: toInteger(row.device_id)})
+SET d.device_code=row.device_code, d.model=row.model, d.firmware_version=row.firmware_version, d.last_sync=datetime(row.last_sync);
+
+// Load Training Sessions
+LOAD CSV WITH HEADERS FROM 'file:///sessions.csv' AS row
+MERGE (t:TrainingSession {session_id: toInteger(row.session_id)})
+SET t.session_code=row.session_code, t.session_date=date(row.session_date), t.duration_minutes=toInteger(row.duration_minutes), t.intensity_level=row.intensity_level, t.drills=row.drills, t.sport=row.sport, t.notes=row.notes;
+
+// Load Biometric Readings
+LOAD CSV WITH HEADERS FROM 'file:///readings.csv' AS row
+MERGE (r:BiometricReading {reading_id: toInteger(row.reading_id)})
+SET r.recorded_at=datetime(row.recorded_at), r.heart_rate=toInteger(row.heart_rate), r.hrv=toInteger(row.hrv), r.strain_score=toFloat(row.strain_score), r.recovery_score=toInteger(row.recovery_score), r.sleep_score=toInteger(row.sleep_score), r.respiratory_rate=toFloat(row.respiratory_rate), r.spo2=toInteger(row.spo2);
+
+// Load Injury Records
+LOAD CSV WITH HEADERS FROM 'file:///injuries.csv' AS row
+MERGE (i:InjuryRecord {injury_id: toInteger(row.injury_id)})
+SET i.injury_date=date(row.injury_date), i.injury_type=row.injury_type, i.severity=row.severity, i.affected_body_part=row.affected_body_part, i.recovery_status=row.recovery_status;
+
+// Load Nutrition Logs
+LOAD CSV WITH HEADERS FROM 'file:///nutrition_logs.csv' AS row
+MERGE (n:NutritionLog {log_id: toInteger(row.log_id)})
+SET n.log_date=date(row.log_date), n.meal_type=row.meal_type, n.calories=toInteger(row.calories), n.hydration_liters=toFloat(row.hydration_liters), n.supplements=row.supplements;
+
+// Athlete ASSIGNED_DEVICE to Device
+LOAD CSV WITH HEADERS FROM 'file:///devices.csv' AS row
+WITH row WHERE row.assigned_athlete_id IS NOT NULL AND row.assigned_athlete_id <> ''
+MATCH (a:Athlete {athlete_id: toInteger(row.assigned_athlete_id)}), (d:Device {device_id: toInteger(row.device_id)})
+MERGE (a)-[rel:ASSIGNED_DEVICE]->(d)
+SET rel.assigned_date = CASE WHEN row.assigned_date <> '' THEN date(row.assigned_date) ELSE NULL END, rel.retired_date = CASE WHEN row.retired_date <> '' THEN date(row.retired_date) ELSE NULL END;
+
+// Attendance relationships
+LOAD CSV WITH HEADERS FROM 'file:///attendance.csv' AS row
+MATCH (a:Athlete {athlete_id: toInteger(row.athlete_id)}), (t:TrainingSession {session_id: toInteger(row.session_id)})
+MERGE (a)-[:ATTENDED]->(t);
+
+// Readings relationships
+LOAD CSV WITH HEADERS FROM 'file:///readings.csv' AS row
+MATCH (a:Athlete {athlete_id: toInteger(row.athlete_id)}), (t:TrainingSession {session_id: toInteger(row.session_id)}), (d:Device {device_id: toInteger(row.device_id)}), (r:BiometricReading {reading_id: toInteger(row.reading_id)})
+MERGE (a)-[:HAS_READING]->(r)
+MERGE (t)-[:HAS_READING]->(r)
+MERGE (r)-[:FROM_DEVICE]->(d);
+
+// Injuries relationships
+LOAD CSV WITH HEADERS FROM 'file:///injuries.csv' AS row
+MATCH (a:Athlete {athlete_id: toInteger(row.athlete_id)}), (i:InjuryRecord {injury_id: toInteger(row.injury_id)})
+MERGE (a)-[:HAS_INJURY]->(i);
+LOAD CSV WITH HEADERS FROM 'file:///injuries.csv' AS row2
+WITH row2 WHERE row2.treating_staff_id IS NOT NULL AND row2.treating_staff_id <> ''
+MATCH (s:Staff {staff_id: toInteger(row2.treating_staff_id)}), (i:InjuryRecord {injury_id: toInteger(row2.injury_id)})
+MERGE (s)-[:TREATS]->(i);
+
+// Nutrition logs relationships
+LOAD CSV WITH HEADERS FROM 'file:///nutrition_logs.csv' AS row
+MATCH (a:Athlete {athlete_id: toInteger(row.athlete_id)}), (n:NutritionLog {log_id: toInteger(row.log_id)})
+MERGE (a)-[:HAS_NUTRITION_LOG]->(n);
+
+// Oversight relationships
+LOAD CSV WITH HEADERS FROM 'file:///oversight.csv' AS row
+MATCH (s:Staff {staff_id: toInteger(row.staff_id)}), (t:TrainingSession {session_id: toInteger(row.session_id)})
+MERGE (s)-[:OVERSAW]->(t);
+
+// Coaching relationships
+LOAD CSV WITH HEADERS FROM 'file:///coaching.csv' AS row
+MATCH (s:Staff {staff_id: toInteger(row.staff_id)}), (a:Athlete {athlete_id: toInteger(row.athlete_id)})
+MERGE (s)-[:COACHES]->(a);
